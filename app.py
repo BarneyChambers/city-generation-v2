@@ -20,7 +20,7 @@ from chunk.runtime import (
     get_visible_chunks, viewport_center_chunk, prune_far_chunks,
     screen_to_world,
 )
-from visualization.viewer import draw_chunks, draw_chunk_borders
+from visualization.viewer import draw_chunks, draw_chunk_borders, draw_zones
 from visualization.panel import Panel
 
 ZOOM_IN = 1.12
@@ -232,6 +232,8 @@ def main() -> None:
 
         clip_rect = pygame.Rect(0, 0, map_w, h)
         screen.set_clip(clip_rect)
+        if panel.toggle_show_zones.value:
+            draw_zones(screen, chunk_cache, visible, zoom, offset_x, offset_y)
         draw_chunks(screen, chunk_cache, visible, zoom, offset_x, offset_y)
         if panel.toggle_chunk_borders.value:
             draw_chunk_borders(

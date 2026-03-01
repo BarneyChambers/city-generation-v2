@@ -12,6 +12,7 @@ import pygame
 from chunk.classification import effective_chunk_density
 from chunk.chunk_types import ChunkData, CHUNK_SIZE
 from chunk.runtime import world_to_screen
+from zoning.zone_types import ZoneType, ZONE_COLORS
 
 _EDGE_COLORS = {
     0: (30, 30, 30),
@@ -39,7 +40,7 @@ def draw_chunks(
         data = chunk_cache.get(coord)
         if data is None:
             continue
-        positions, edges = data
+        positions, edges, *_ = data
         _draw_chunk_edges(screen, positions, edges, zoom, offset_x, offset_y, w, h)
 
 
@@ -79,6 +80,52 @@ def _draw_chunk_edges(
             (int(sx2), int(sy2)),
             lw,
         )
+
+
+def draw_zones(
+    screen: pygame.Surface,
+    chunk_cache: Dict[Tuple[int, int], ChunkData],
+    visible_chunks: List[Tuple[int, int]],
+    zoom: float,
+    offset_x: float,
+    offset_y: float,
+) -> None:
+    sw = screen.get_width()
+    sh = screen.get_height()
+    overlay = pygame.Surface((sw, sh), pygame.SRCALPHA)
+
+    for coord in visible_chunks:
+        data = chunk_cache.get(coord)
+        if data is None or len(data) < 3:
+            continue
+        zones = data[2]
+        if not zones:
+            continue
+
+        for zone_type_int, poly_pts in zones:
+            if len(poly_pts) < 3:
+                continue
+            screen_pts = []
+            min_sx = sw + 1
+            max_sx = -1
+            min_sy = sh + 1
+            max_sy = -1
+            for wx, wy in poly_pts:
+                sx, sy = world_to_screen(wx, wy, zoom, offset_x, offset_y)
+                screen_pts.append((int(sx), int(sy)))
+                min_sx = min(min_sx, sx)
+                max_sx = max(max_sx, sx)
+                min_sy = min(min_sy, sy)
+                max_sy = max(max_sy, sy)
+
+            if max_sx < 0 or min_sx > sw or max_sy < 0 or min_sy > sh:
+                continue
+
+            zt = ZoneType(zone_type_int)
+            color = ZONE_COLORS.get(zt, (180, 180, 180, 60))
+            pygame.draw.polygon(overlay, color, screen_pts)
+
+    screen.blit(overlay, (0, 0))
 
 
 _BORDER_COLOR = (80, 160, 240)

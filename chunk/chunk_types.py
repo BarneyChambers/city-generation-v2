@@ -6,12 +6,16 @@ from typing import Tuple, List
 
 CHUNK_SIZE = 1200
 
-# (node_positions, edges)
+# (node_positions, edges, zones)
 #   node_positions: list of (x, y) in world coords
 #   edges: list of (node_a_idx, node_b_idx, level)
+#   zones: list of (zone_type_int, polygon_points)
+#          polygon_points is a list of (x, y) world-coord vertices
+ZonePolygon = List[Tuple[float, float]]
 ChunkData = Tuple[
     List[Tuple[float, float]],
     List[Tuple[int, int, int]],
+    List[Tuple[int, ZonePolygon]],
 ]
 
 

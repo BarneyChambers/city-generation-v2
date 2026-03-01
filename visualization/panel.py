@@ -5,6 +5,8 @@ from typing import List, Tuple, Optional
 
 import pygame
 
+from zoning.zone_types import ZoneType, ZONE_NAMES, ZONE_COLORS
+
 
 class Slider:
     """Horizontal slider with label and value display."""
@@ -141,6 +143,8 @@ class Panel:
 
         self.toggle_chunk_borders = Toggle(sx, y, "Chunk borders + rural mask", False)
         y += 30
+        self.toggle_show_zones = Toggle(sx, y, "Show zones", False)
+        y += 30
 
         self.sliders: list[Slider] = [
             self.slider_city_prob,
@@ -152,6 +156,7 @@ class Panel:
         ]
         self.toggles: list[Toggle] = [
             self.toggle_chunk_borders,
+            self.toggle_show_zones,
         ]
 
     def reposition(self, screen_w: int, screen_h: int) -> None:
@@ -195,5 +200,30 @@ class Panel:
         for t in self.toggles:
             t.draw(screen, font)
 
+        if self.toggle_show_zones.value:
+            self._draw_zone_legend(screen, font)
+
         hint = font.render("Drag sliders to regen", True, (140, 140, 140))
         screen.blit(hint, (self.x + 12, self.h - 24))
+
+    def _draw_zone_legend(
+        self, screen: pygame.Surface, font: pygame.font.Font,
+    ) -> None:
+        pad = 12
+        sx = self.x + pad
+        y = self.toggle_show_zones.y + 28
+        swatch_size = 12
+        row_height = 18
+
+        header = font.render("Zone Legend", True, (40, 40, 40))
+        screen.blit(header, (sx, y))
+        y += row_height + 2
+
+        for zt in ZoneType:
+            r, g, b, _a = ZONE_COLORS[zt]
+            swatch_rect = pygame.Rect(sx, y + 1, swatch_size, swatch_size)
+            pygame.draw.rect(screen, (r, g, b), swatch_rect)
+            pygame.draw.rect(screen, (120, 120, 120), swatch_rect, 1)
+            label = font.render(ZONE_NAMES[zt], True, (50, 50, 50))
+            screen.blit(label, (sx + swatch_size + 6, y))
+            y += row_height
