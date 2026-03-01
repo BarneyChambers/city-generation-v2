@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import random
 
 import numpy as np
 
@@ -16,7 +17,7 @@ def connect_edges(
     level_cfg: LevelConfig,
     city_cfg: CityConfig,
     level: int,
-    rng: np.random.Generator,
+    rng: random.Random,
 ) -> int:
     """Try to connect *candidate_nodes* with edges. Returns count of edges created."""
     order = list(candidate_nodes)
@@ -36,14 +37,14 @@ def _create_street(
     level_cfg: LevelConfig,
     city_cfg: CityConfig,
     level: int,
-    rng: np.random.Generator,
+    rng: random.Random,
 ) -> int:
     """Grow a street from *start*, returning the number of new edges."""
     direction = _random_direction(rng)
     current = start
     created = 0
 
-    for _ in range(50):  # safety limit on street length
+    for _ in range(50):
         best = _pick_best_node(graph, current, direction, level_cfg, city_cfg)
         if best is None:
             break
@@ -70,8 +71,8 @@ def _pick_best_node(
 ) -> Node | None:
     """Evaluate all candidate nodes within connection_radius and return the best one."""
     candidates = graph.get_nodes_in_radius(origin.position, level_cfg.connection_radius)
-
-    scored: list[tuple[float, Node]] = []
+    best_node: Node | None = None
+    best_score = -1e18
 
     for cand in candidates:
         if cand is origin:
@@ -88,26 +89,23 @@ def _pick_best_node(
             continue
 
         score = _score_candidate(origin, cand, direction, level_cfg.connection_radius)
-        scored.append((score, cand))
+        if best_node is None or score > best_score:
+            best_node = cand
+            best_score = score
+        elif abs(score - best_score) <= 1e-12 and cand.id < best_node.id:
+            # Tie-break by node id for deterministic best-candidate selection.
+            best_node = cand
 
-    if not scored:
-        return None
-
-    scored.sort(key=lambda t: t[0], reverse=True)
-    return scored[0][1]
+    return best_node
 
 
 def _would_create_triangle(a: Node, b: Node) -> bool:
-    """Return True if connecting *a* and *b* would form a triangle."""
-    neighbors_a = set(id(n) for n in a.neighbors())
-    for nb in b.neighbors():
-        if id(nb) in neighbors_a:
-            return True
-    return False
+    if not a.neighbor_ids or not b.neighbor_ids:
+        return False
+    return bool(a.neighbor_ids.intersection(b.neighbor_ids))
 
 
 def _check_angles(origin: Node, candidate: Node, min_angle: float) -> bool:
-    """Return True if the candidate edge respects the minimum angle at both endpoints."""
     edge_vec = candidate.position - origin.position
 
     for e in origin.edges:
@@ -134,20 +132,19 @@ def _score_candidate(
     direction: np.ndarray,
     connection_radius: float,
 ) -> float:
-    """Higher is better. Combines alignment with direction and shorter distance."""
     vec = candidate.position - origin.position
     dist = math.hypot(vec[0], vec[1])
     if dist < 1e-9:
         return -1e9
 
     unit = vec / dist
-    alignment = float(np.dot(unit, direction))  # -1 .. 1
+    alignment = float(np.dot(unit, direction))
 
-    distance_score = 1.0 - (dist / connection_radius)  # 0 .. 1
+    distance_score = 1.0 - (dist / connection_radius)
 
     return 0.7 * alignment + 0.3 * distance_score
 
 
-def _random_direction(rng: np.random.Generator) -> np.ndarray:
+def _random_direction(rng: random.Random) -> np.ndarray:
     angle = rng.uniform(0, 2 * math.pi)
     return np.array([math.cos(angle), math.sin(angle)])

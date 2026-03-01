@@ -1,75 +1,69 @@
 # City Street Network Generator
 
-A Python implementation of the city map generation algorithm described at
-[zero.re/worldsmith/roadnet](https://zero.re/worldsmith/roadnet/#nodes).
+An infinite, chunk-based procedural city street generator.
 
-Generates organic, non-grid street networks using recursive planar graph
-subdivision.
+Based on the algorithm described at
+[zero.re/worldsmith/roadnet](https://zero.re/worldsmith/roadnet/#nodes),
+adapted for on-demand chunk generation.
 
 ## How it works
 
-1. **Generate nodes** around seed points or inside a boundary polygon
-2. **Connect edges** respecting planarity constraints (no crossings, no small
-   angles, no triangles, max degree 4)
-3. **Remove isolated nodes**
-4. **Split edges** into shorter segments, creating new intersection points
-5. **Find faces** of the planar graph using a wall-following algorithm
-6. **Fill each face** with denser nodes and repeat from step 2
+The world is divided into chunks (1200x1200 world units). As you pan and
+zoom, chunks are generated on demand by a background thread pool. Each
+chunk is deterministically generated from the global seed and its
+coordinates — regenerating the same chunk always produces identical results.
 
-Each recursion level produces finer streets.
+**Cross-chunk continuity** is achieved via shared boundary anchors: each
+chunk edge has deterministic anchor points seeded by the shared edge
+coordinate, so adjacent chunks always produce matching boundary nodes.
+
+Within each chunk, three levels of streets are generated:
+
+1. **Level 0** — major roads (sparse, thick lines)
+2. **Level 1** — medium roads (after edge splitting)
+3. **Level 2** — local streets (dense, thin lines)
+
+Each level places nodes, connects edges (respecting planarity, minimum angles,
+max degree 4), then splits edges to create anchor points for the next level.
 
 ## Quick start
 
 ```bash
 pip install -r requirements.txt
-
-# Default: 5 seed points, 3 recursion levels
-python main.py
-
-# Elliptical ring road starting shape
-python main.py --ring
-
-# Custom seed, save without opening a window
-python main.py --seed 123 --no-show --output my_city.png
+python app.py
+python app.py --seed 123    # different world
 ```
 
-## Configuration
+## Controls
 
-Edit `config.py` to tweak parameters per recursion level:
-
-| Parameter | Description |
-|-----------|-------------|
-| `clearance` | Minimum distance between nodes |
-| `extension_range` | (min, max) distance for new candidate nodes |
-| `connection_radius` | Maximum edge length |
-| `split_distance` | Segment length when subdividing edges |
-| `num_candidates` | Candidates generated per node expansion (10-16) |
-| `min_angle` | Minimum angle between edges at an intersection (55-65 recommended) |
-| `max_degree` | Maximum number of edges per node (default 4) |
+- **Drag** to pan
+- **Scroll wheel** to zoom (toward cursor)
+- **Escape** to quit
 
 ## Project structure
 
 ```
-main.py                    Entry point
-config.py                  All tunable parameters
+app.py                      Main Pygame application loop
+config.py                   All parameters and constants
+chunk/
+  seeding.py                Deterministic hash (stable_mix)
+  chunk_types.py            ChunkData type, coordinate helpers
+  boundary.py               Cross-chunk boundary anchors
+  chunk_gen.py              Per-chunk street generation
+  workers.py                Thread pool for background generation
+  runtime.py                Viewport chunk management
 graph/
-  node.py                  Node class
-  edge.py                  Edge class
-  planar_graph.py          Central graph + spatial index
-  face.py                  Face detection (wall-following)
+  node.py, edge.py          Node/Edge data structures
+  planar_graph.py           PlanarGraph with KDTree spatial index
 generation/
-  node_generation.py       Node placement (seeds & boundary fill)
-  edge_creation.py         Edge connection with constraints
-  edge_splitting.py        Edge subdivision
-  recursive.py             Orchestrator (divide & conquer)
+  edge_creation.py          Edge connection with constraints
 geometry/
-  utils.py                 Segment intersection, angles, point-in-polygon
+  utils.py                  Segment intersection, angles, etc.
 visualization/
-  renderer.py              Matplotlib rendering
+  viewer.py                 Chunk rendering functions
 ```
 
 ## Algorithm reference
 
 Based on: [An Algorithm for city map generation](https://zero.re/worldsmith/roadnet/)
 by the Worldsmith Project.
-# city-generation-v2

@@ -1,165 +1,146 @@
-"""Interactive city viewer using Pygame — drag to pan, scroll to zoom."""
+"""Chunk-based city renderer using Pygame.
+
+Draws edges from the chunk cache with zoom-adaptive line widths
+that maintain visual hierarchy at all zoom levels.
+"""
 from __future__ import annotations
+
+from typing import Dict, List, Tuple
 
 import pygame
 
-from graph.planar_graph import PlanarGraph
+from chunk.classification import effective_chunk_density
+from chunk.chunk_types import ChunkData, CHUNK_SIZE
+from chunk.runtime import world_to_screen
 
-WIDTH = 1200
-HEIGHT = 900
-BG_COLOR = (255, 255, 255)
-MIN_ZOOM = 0.05
-MAX_ZOOM = 10.0
-ZOOM_IN = 1.12
-ZOOM_OUT = 1.0 / ZOOM_IN
-
-_EDGE_WIDTHS = {0: 2.5, 1: 1.4, 2: 0.7}
 _EDGE_COLORS = {
-    0: (34, 34, 34),
-    1: (85, 85, 85),
-    2: (136, 136, 136),
+    0: (30, 30, 30),
+    1: (70, 70, 70),
+    2: (130, 130, 130),
 }
 
-
-def _clamp(val: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, val))
-
-
-def _world_to_screen(wx: float, wy: float,
-                     zoom: float, ox: float, oy: float) -> tuple[float, float]:
-    return wx * zoom + ox, -wy * zoom + oy
+_BASE_WIDTHS = {0: 3.0, 1: 1.6, 2: 0.8}
+_MIN_WIDTHS = {0: 2, 1: 1, 2: 1}
+_MAX_WIDTHS = {0: 8, 1: 4, 2: 2}
 
 
-def _screen_to_world(sx: float, sy: float,
-                     zoom: float, ox: float, oy: float) -> tuple[float, float]:
-    if zoom == 0.0:
-        return 0.0, 0.0
-    return (sx - ox) / zoom, -(sy - oy) / zoom
+def draw_chunks(
+    screen: pygame.Surface,
+    chunk_cache: Dict[Tuple[int, int], ChunkData],
+    visible_chunks: List[Tuple[int, int]],
+    zoom: float,
+    offset_x: float,
+    offset_y: float,
+) -> None:
+    w = screen.get_width()
+    h = screen.get_height()
+
+    for coord in visible_chunks:
+        data = chunk_cache.get(coord)
+        if data is None:
+            continue
+        positions, edges = data
+        _draw_chunk_edges(screen, positions, edges, zoom, offset_x, offset_y, w, h)
 
 
-class CityViewer:
-    def __init__(self, graph: PlanarGraph, title: str = "City") -> None:
-        self.graph = graph
-        self.title = title
+def _draw_chunk_edges(
+    screen: pygame.Surface,
+    positions: List[Tuple[float, float]],
+    edges: List[Tuple[int, int, int]],
+    zoom: float,
+    offset_x: float,
+    offset_y: float,
+    w: int,
+    h: int,
+) -> None:
+    zoom_factor = max(0.4, min(zoom * 1.8, 4.0))
 
-        # Pre-extract edge data so we aren't chasing object refs every frame.
-        self.edge_data: list[list[tuple[float, float, float, float, int]]] = []
-        max_level = max((e.level for e in graph.edges), default=0)
-        for lvl in range(max_level + 1):
-            self.edge_data.append([
-                (
-                    float(e.node_a.position[0]),
-                    float(e.node_a.position[1]),
-                    float(e.node_b.position[0]),
-                    float(e.node_b.position[1]),
-                    e.level,
-                )
-                for e in graph.edges if e.level == lvl
-            ])
+    for a_idx, b_idx, level in edges:
+        ax, ay = positions[a_idx]
+        bx, by = positions[b_idx]
 
-        # Compute bounding box to set initial view.
-        xs = [n.position[0] for n in graph.nodes]
-        ys = [n.position[1] for n in graph.nodes]
-        min_x, max_x = min(xs), max(xs)
-        min_y, max_y = min(ys), max(ys)
-        world_w = max_x - min_x or 1.0
-        world_h = max_y - min_y or 1.0
-        cx = (min_x + max_x) / 2
-        cy = (min_y + max_y) / 2
+        sx1, sy1 = world_to_screen(ax, ay, zoom, offset_x, offset_y)
+        sx2, sy2 = world_to_screen(bx, by, zoom, offset_x, offset_y)
 
-        self.zoom = min(WIDTH / world_w, HEIGHT / world_h) * 0.9
-        self.offset_x = WIDTH / 2 - cx * self.zoom
-        self.offset_y = HEIGHT / 2 + cy * self.zoom  # y-flip
+        if (sx1 < -50 and sx2 < -50) or (sx1 > w + 50 and sx2 > w + 50):
+            continue
+        if (sy1 < -50 and sy2 < -50) or (sy1 > h + 50 and sy2 > h + 50):
+            continue
 
-    def run(self) -> None:
-        pygame.display.init()
-        pygame.font.init()
-        pygame.display.set_caption(self.title)
-        screen = pygame.display.set_mode((WIDTH, HEIGHT), pygame.RESIZABLE)
-        clock = pygame.time.Clock()
+        color = _EDGE_COLORS.get(level, (170, 170, 170))
+        base_w = _BASE_WIDTHS.get(level, 0.5)
+        lo = _MIN_WIDTHS.get(level, 1)
+        hi = _MAX_WIDTHS.get(level, 4)
+        lw = max(lo, min(hi, round(base_w * zoom_factor)))
 
-        is_panning = False
-        last_mouse = (0, 0)
+        pygame.draw.line(
+            screen, color,
+            (int(sx1), int(sy1)),
+            (int(sx2), int(sy2)),
+            lw,
+        )
 
-        running = True
-        needs_redraw = True
 
-        while running:
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    running = False
+_BORDER_COLOR = (80, 160, 240)
+_RURAL_FILL = (110, 150, 220, 45)
+_RURAL_HATCH = (90, 130, 210, 90)
 
-                elif event.type == pygame.VIDEORESIZE:
-                    screen = pygame.display.set_mode(
-                        (event.w, event.h), pygame.RESIZABLE)
-                    needs_redraw = True
 
-                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    is_panning = True
-                    last_mouse = event.pos
+def draw_chunk_borders(
+    screen: pygame.Surface,
+    visible_chunks: List[Tuple[int, int]],
+    zoom: float,
+    offset_x: float,
+    offset_y: float,
+    global_seed: int,
+    city_probability: float,
+    noise_scale: float,
+    inner_city_density_floor: float,
+) -> None:
+    sw = screen.get_width()
+    sh = screen.get_height()
+    overlay = pygame.Surface((sw, sh), pygame.SRCALPHA)
 
-                elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-                    is_panning = False
+    for cx, cy in visible_chunks:
+        wx = cx * CHUNK_SIZE
+        wy = cy * CHUNK_SIZE
 
-                elif event.type == pygame.MOUSEMOTION:
-                    if is_panning:
-                        dx = event.pos[0] - last_mouse[0]
-                        dy = event.pos[1] - last_mouse[1]
-                        self.offset_x += dx
-                        self.offset_y += dy
-                        last_mouse = event.pos
-                        needs_redraw = True
+        x0, y0 = world_to_screen(wx, wy, zoom, offset_x, offset_y)
+        x1, y1 = world_to_screen(wx + CHUNK_SIZE, wy + CHUNK_SIZE,
+                                  zoom, offset_x, offset_y)
 
-                elif event.type == pygame.MOUSEWHEEL:
-                    mx, my = pygame.mouse.get_pos()
-                    wx, wy = _screen_to_world(
-                        mx, my, self.zoom, self.offset_x, self.offset_y)
-                    if event.y > 0:
-                        self.zoom = _clamp(self.zoom * ZOOM_IN, MIN_ZOOM, MAX_ZOOM)
-                    else:
-                        self.zoom = _clamp(self.zoom * ZOOM_OUT, MIN_ZOOM, MAX_ZOOM)
-                    self.offset_x = mx - wx * self.zoom
-                    self.offset_y = my + wy * self.zoom
-                    needs_redraw = True
+        left = min(x0, x1)
+        top = min(y0, y1)
+        right = max(x0, x1)
+        bot = max(y0, y1)
 
-                elif event.type == pygame.KEYDOWN:
-                    if event.key == pygame.K_ESCAPE:
-                        running = False
+        if right < 0 or left > sw or bot < 0 or top > sh:
+            continue
 
-            if needs_redraw:
-                self._draw(screen)
-                pygame.display.flip()
-                needs_redraw = False
+        rect = pygame.Rect(
+            int(left),
+            int(top),
+            int(right - left),
+            int(bot - top),
+        )
+        if rect.width <= 1 or rect.height <= 1:
+            continue
 
-            clock.tick(60)
+        density = effective_chunk_density(
+            global_seed,
+            cx,
+            cy,
+            city_probability,
+            noise_scale,
+            inner_city_density_floor,
+        )
+        if density <= 0.0:
+            pygame.draw.rect(overlay, _RURAL_FILL, rect, 0)
+            step = max(14, int(min(rect.width, rect.height) * 0.14))
+            for x in range(rect.left - rect.height, rect.right, step):
+                start = (x, rect.bottom)
+                end = (x + rect.height, rect.top)
+                pygame.draw.line(overlay, _RURAL_HATCH, start, end, 1)
 
-        pygame.quit()
-
-    def _draw(self, screen: pygame.Surface) -> None:
-        screen.fill(BG_COLOR)
-        w = screen.get_width()
-        h = screen.get_height()
-
-        for level_edges in self.edge_data:
-            if not level_edges:
-                continue
-            lvl = level_edges[0][4]
-            color = _EDGE_COLORS.get(lvl, (170, 170, 170))
-            base_w = _EDGE_WIDTHS.get(lvl, 0.4)
-            lw = max(1, int(base_w * min(self.zoom / 1.0, 3.0)))
-
-            for x1, y1, x2, y2, _ in level_edges:
-                sx1, sy1 = _world_to_screen(
-                    x1, y1, self.zoom, self.offset_x, self.offset_y)
-                sx2, sy2 = _world_to_screen(
-                    x2, y2, self.zoom, self.offset_x, self.offset_y)
-
-                # Rough clip: skip edges fully outside the window.
-                if (sx1 < -50 and sx2 < -50) or (sx1 > w + 50 and sx2 > w + 50):
-                    continue
-                if (sy1 < -50 and sy2 < -50) or (sy1 > h + 50 and sy2 > h + 50):
-                    continue
-
-                pygame.draw.line(screen, color,
-                                 (int(sx1), int(sy1)),
-                                 (int(sx2), int(sy2)), lw)
+        pygame.draw.rect(screen, _BORDER_COLOR, rect, 1)
+    screen.blit(overlay, (0, 0))

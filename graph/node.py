@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 
 
 class Node:
-    __slots__ = ("id", "position", "split_number", "edges")
+    __slots__ = ("id", "position", "split_number", "edges", "neighbor_ids")
 
     def __init__(self, node_id: int, position: np.ndarray,
                  split_number: float = 0.0) -> None:
@@ -17,6 +17,7 @@ class Node:
         self.position: np.ndarray = np.asarray(position, dtype=np.float64)
         self.split_number: float = split_number
         self.edges: list[Edge] = []
+        self.neighbor_ids: set[int] = set()
 
     @property
     def degree(self) -> int:
@@ -30,10 +31,7 @@ class Node:
         return result
 
     def is_connected_to(self, other: Node) -> bool:
-        for e in self.edges:
-            if e.node_a is other or e.node_b is other:
-                return True
-        return False
+        return other.id in self.neighbor_ids
 
     def __repr__(self) -> str:
         return f"Node({self.id}, pos={self.position}, deg={self.degree})"

@@ -1,7 +1,12 @@
+"""Face (cycle) detection in planar graphs via wall-following.
+
+Each face is a closed polygon formed by edges of the graph.  The algorithm
+uses the planar embedding (neighbors sorted CCW by angle) to traverse faces.
+"""
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from typing import Optional
 
 import numpy as np
 
@@ -10,103 +15,101 @@ from graph.planar_graph import PlanarGraph
 from geometry.utils import signed_area
 
 
-@dataclass
 class Face:
-    nodes: list[Node]
-    is_outer: bool = False
+    """A face (cycle) in a planar graph."""
+    __slots__ = ("nodes",)
 
-    @property
+    def __init__(self, nodes: list[Node]) -> None:
+        self.nodes = nodes
+
     def polygon(self) -> np.ndarray:
+        """Nx2 array of vertex positions."""
         return np.array([n.position for n in self.nodes])
 
     @property
     def area(self) -> float:
-        return abs(signed_area(self.polygon))
+        """Signed area (positive = CCW, negative = CW)."""
+        return signed_area(self.polygon())
+
+    def __len__(self) -> int:
+        return len(self.nodes)
+
+    def __repr__(self) -> str:
+        return f"Face({len(self.nodes)} nodes, area={self.area:.1f})"
 
 
-def find_faces(graph: PlanarGraph) -> list[Face]:
-    """Find all faces of the planar graph using the wall-following algorithm.
+def _build_neighbor_map(graph: PlanarGraph) -> dict[int, list[Node]]:
+    """For each node, build a CCW-sorted list of neighbor nodes."""
+    result: dict[int, list[Node]] = {}
+    for node in graph.nodes:
+        items: list[tuple[float, Node]] = []
+        for e in node.edges:
+            other = e.other(node)
+            dx = other.position[0] - node.position[0]
+            dy = other.position[1] - node.position[1]
+            angle = math.atan2(dy, dx)
+            items.append((angle, other))
+        items.sort(key=lambda x: x[0])
+        result[node.id] = [n for _, n in items]
+    return result
 
-    For each node, neighbors are sorted by angle (atan2).  We traverse
-    directed half-edges, always taking the *next clockwise* neighbor at
-    each intersection, which traces out face boundaries.
+
+def _next_in_face(v: Node, u: Node, nbr_map: dict[int, list[Node]]) -> Node:
+    """Given arrival at *v* from *u*, return next node *w* in face traversal.
+
+    Finds *u* in v's CCW neighbor list and returns the next entry.
+    """
+    neighbors = nbr_map[v.id]
+    n = len(neighbors)
+    for i, nbr in enumerate(neighbors):
+        if nbr is u:
+            return neighbors[(i + 1) % n]
+    return neighbors[0]
+
+
+def detect_faces(graph: PlanarGraph) -> tuple[list[Face], Optional[Face]]:
+    """Find all faces in the planar graph.
+
+    Returns (inner_faces, outer_face).  The outer face has the largest
+    absolute area.  Degenerate faces (< 3 nodes) are discarded.
     """
     if not graph.edges:
-        return []
+        return [], None
 
-    # Pre-compute angle-sorted adjacency for every node.
-    sorted_neighbors: dict[int, list[Node]] = {}
-    for node in graph.nodes:
-        if node.degree == 0:
-            continue
-        nbrs = node.neighbors()
-        nbrs.sort(key=lambda nb: math.atan2(
-            nb.position[1] - node.position[1],
-            nb.position[0] - node.position[0],
-        ))
-        sorted_neighbors[node.id] = nbrs
-
-    # Build the set of directed half-edges still to be consumed.
-    remaining: set[tuple[int, int]] = set()
-    for e in graph.edges:
-        remaining.add((e.node_a.id, e.node_b.id))
-        remaining.add((e.node_b.id, e.node_a.id))
-
-    node_map: dict[int, Node] = {n.id: n for n in graph.nodes}
-
+    nbr_map = _build_neighbor_map(graph)
+    visited: set[tuple[int, int]] = set()
     faces: list[Face] = []
 
-    while remaining:
-        start_a, start_b = next(iter(remaining))
-        cycle_ids: list[int] = [start_a]
-        prev_id = start_a
-        cur_id = start_b
+    for edge in graph.edges:
+        for start_u, start_v in [(edge.node_a, edge.node_b),
+                                  (edge.node_b, edge.node_a)]:
+            key = (start_u.id, start_v.id)
+            if key in visited:
+                continue
 
-        safety = len(remaining) + 2
-        while True:
-            cycle_ids.append(cur_id)
-            key = (prev_id, cur_id)
-            remaining.discard(key)
+            face_nodes: list[Node] = []
+            u, v = start_u, start_v
 
-            if cur_id == start_a and prev_id != start_a:
-                # We might have closed back to start — but check that the
-                # *directed* edge back is the same one we started on.
-                if len(cycle_ids) >= 3 and cycle_ids[-1] == start_a:
+            while True:
+                visited.add((u.id, v.id))
+                face_nodes.append(u)
+
+                w = _next_in_face(v, u, nbr_map)
+                u, v = v, w
+
+                if u is start_u and v is start_v:
+                    break
+                if len(face_nodes) > len(graph.nodes) + 2:
                     break
 
-            nbrs = sorted_neighbors.get(cur_id, [])
-            if not nbrs:
-                break  # dead end (shouldn't happen in a connected graph)
+            if len(face_nodes) >= 3:
+                faces.append(Face(face_nodes))
 
-            # Find where prev_id sits in cur_id's sorted neighbor list and
-            # pick the *next* neighbor clockwise (i.e. previous in the
-            # CCW-sorted list, which corresponds to the "rightmost turn").
-            idx = _index_of_neighbor(nbrs, prev_id)
-            # The next CW neighbor = the one *before* prev in the CCW list.
-            next_nbr = nbrs[(idx - 1) % len(nbrs)]
+    if not faces:
+        return [], None
 
-            prev_id = cur_id
-            cur_id = next_nbr.id
+    outer_idx = max(range(len(faces)), key=lambda i: abs(faces[i].area))
+    outer = faces[outer_idx]
+    inner = [f for i, f in enumerate(faces) if i != outer_idx]
 
-            safety -= 1
-            if safety <= 0:
-                break  # avoid infinite loops from malformed graphs
-
-        if len(cycle_ids) >= 4 and cycle_ids[0] == cycle_ids[-1]:
-            face_nodes = [node_map[nid] for nid in cycle_ids[:-1]]
-            faces.append(Face(nodes=face_nodes))
-
-    # Identify the outer face — it has the largest area (and negative
-    # signed area when the boundary is CW).
-    if faces:
-        outer_idx = max(range(len(faces)), key=lambda i: faces[i].area)
-        faces[outer_idx].is_outer = True
-
-    return faces
-
-
-def _index_of_neighbor(sorted_nbrs: list[Node], target_id: int) -> int:
-    for i, n in enumerate(sorted_nbrs):
-        if n.id == target_id:
-            return i
-    return 0
+    return inner, outer
